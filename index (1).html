@@ -131,6 +131,24 @@
       color: #92400E;
       transform: translateY(-1px);
     }
+
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55); }
+      70% { box-shadow: 0 0 0 12px rgba(225, 29, 72, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0); }
+    }
+    .mic-listening {
+      animation: pulseRing 1.3s ease-out infinite;
+    }
+
+    @keyframes pulsePurple {
+      0% { box-shadow: 0 0 0 0 rgba(124, 58, 237, 0.5); }
+      70% { box-shadow: 0 0 0 10px rgba(124, 58, 237, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(124, 58, 237, 0); }
+    }
+    .lumi-speaking {
+      animation: pulsePurple 1.3s ease-out infinite;
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
@@ -319,26 +337,54 @@
         </div>
       </div>
 
-      <div class="bg-amber-50 border-2 border-amber-300 rounded-2xl px-4 py-2 text-xs text-amber-900 font-bold">
-        💡 Kabar dibalas kabar + pertanyaan 5W+1H! Klik kata biru di chat Lumi untuk bedah arti, gender (♂️/♀️), V1–V3, dan Tenses!
+      <!-- Two-Way Speaking & Audio Control Bar -->
+      <div class="card-chunky p-3 sm:p-4 bg-gradient-to-r from-purple-50 via-sky-50 to-amber-50 border-purple-200 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="twoWayToggleBtn" onclick="toggleTwoWayMode()" class="btn-3d btn-purple px-3.5 py-2 rounded-xl font-display font-bold text-xs sm:text-sm flex items-center gap-1.5">
+              <span id="twoWayIcon">🎙️</span>
+              <span id="twoWayLabel">Mulai Speaking 2 Arah</span>
+            </button>
+            <button type="button" id="chatSpeedBtn" onclick="toggleChatSpeechRate()" class="btn-3d btn-white px-3 py-2 rounded-xl font-display font-bold text-xs">
+              🐢 1.0x
+            </button>
+            <button type="button" onclick="testAudioPlayback()" class="btn-3d btn-sky px-3 py-2 rounded-xl font-display font-bold text-xs">
+              🔊 Tes Suara
+            </button>
+          </div>
+
+          <div id="voiceStatusPill" class="text-xs font-extrabold px-3 py-1.5 rounded-full bg-white border-2 border-slate-200 text-slate-600 flex items-center gap-1.5">
+            <span id="voiceStatusDot" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+            <span id="voiceStatusText">Siap ngobrol!</span>
+          </div>
+        </div>
+
+        <div id="liveTranscriptBox" class="hidden bg-white border-2 border-rose-200 rounded-xl px-3 py-2 text-xs font-bold text-rose-800 flex items-center justify-between gap-2">
+          <span id="liveTranscriptText" class="truncate">🎧 Mendengarkan suaramu...</span>
+          <button type="button" onclick="stopAllVoice()" class="text-[11px] font-extrabold text-rose-600 bg-rose-50 hover:bg-rose-100 px-2 py-0.5 rounded-lg shrink-0">Stop</button>
+        </div>
+
+        <p id="audioEngineHint" class="text-[11px] font-semibold text-slate-500">
+          💡 Mode 2 Arah: bicara pakai mic → Lumi membalas + bicara otomatis → giliran kamu lagi! Klik kata biru untuk bedah grammar.
+        </p>
       </div>
 
-      <div id="chatMessagesBox" class="card-chunky p-4 bg-slate-50/80 h-[330px] sm:h-[370px] overflow-y-auto space-y-4"></div>
+      <div id="chatMessagesBox" class="card-chunky p-4 bg-slate-50/80 h-[310px] sm:h-[360px] overflow-y-auto space-y-4"></div>
 
       <div class="space-y-1.5">
-        <p class="text-xs font-extrabold text-slate-500 uppercase tracking-wider px-1">💡 Ide Balasan Cepat (Klik untuk kirim):</p>
+        <p class="text-xs font-extrabold text-slate-500 uppercase tracking-wider px-1">💡 Ide Balasan Cepat (Mode Tanpa Mic):</p>
         <div id="chatSuggestionsBox" class="flex flex-wrap gap-2"></div>
       </div>
 
       <form onsubmit="handleChatSubmit(event)" class="card-chunky p-2.5 bg-white flex items-center gap-2">
-        <button type="button" onclick="toggleChatVoiceInput()" class="btn-3d btn-amber p-3 rounded-xl text-base shrink-0" title="Bicara pakai Mikrofon">
+        <button type="button" id="chatMicBtn" onclick="toggleChatVoiceInput(false)" class="btn-3d btn-amber p-3 rounded-xl text-base shrink-0" title="Bicara pakai Mikrofon">
           🎙️
         </button>
         <input
           id="chatInputField"
           type="text"
           autocomplete="off"
-          placeholder="Tanya kabar Lumi atau jawab pertanyaan 5W+1H..."
+          placeholder="Bicara pakai mic atau ketik jawabanmu..."
           class="flex-1 bg-slate-100 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400"
         />
         <button type="submit" class="btn-3d btn-mint px-4 py-2.5 rounded-xl font-display font-bold text-sm shrink-0">
@@ -842,23 +888,216 @@
       } catch (e) {}
     }
 
+    let loadedVoices = [];
+    let ttsFallbackAudio = null;
+    let ttsSpeakTimer = null;
+    let audioUnlocked = false;
+
+    function refreshVoicesList() {
+      if (!('speechSynthesis' in window)) return [];
+      try {
+        const list = window.speechSynthesis.getVoices() || [];
+        if (list.length > 0) loadedVoices = list;
+        return loadedVoices;
+      } catch (e) {
+        return [];
+      }
+    }
+
+    if ('speechSynthesis' in window) {
+      refreshVoicesList();
+      if (typeof window.speechSynthesis.onvoiceschanged !== 'undefined') {
+        window.speechSynthesis.onvoiceschanged = refreshVoicesList;
+      }
+    }
+
+    function unlockAudioOnce() {
+      if (audioUnlocked) return;
+      audioUnlocked = true;
+      try {
+        const ctx = getAudioContext();
+        if (ctx && ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        // Play a tiny silent buffer to unlock iOS/Android/Telegram WebView audio
+        if (ctx) {
+          const buf = ctx.createBuffer(1, 1, 22050);
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          src.connect(ctx.destination);
+          src.start(0);
+        }
+      } catch (e) {}
+      refreshVoicesList();
+    }
+
+    ['pointerdown', 'touchstart', 'click'].forEach(evt => {
+      document.addEventListener(evt, unlockAudioOnce, { once: true, passive: true });
+    });
+
+    function pickBestVoice(targetLang) {
+      const voices = refreshVoicesList();
+      if (!voices.length) return null;
+      const prefix = targetLang.toLowerCase().slice(0, 2); // 'it' or 'en'
+      const exact = voices.find(v => v.lang && v.lang.toLowerCase() === targetLang.toLowerCase());
+      if (exact) return exact;
+      const sameLangLocal = voices.find(v => v.lang && v.lang.toLowerCase().startsWith(prefix) && v.localService);
+      if (sameLangLocal) return sameLangLocal;
+      const sameLangAny = voices.find(v => v.lang && v.lang.toLowerCase().startsWith(prefix));
+      return sameLangAny || null;
+    }
+
+    function stopTTS() {
+      clearTimeout(ttsSpeakTimer);
+      try {
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      } catch (e) {}
+      try {
+        if (ttsFallbackAudio) {
+          ttsFallbackAudio.pause();
+          ttsFallbackAudio.currentTime = 0;
+        }
+      } catch (e) {}
+    }
+
+    function playFallbackAudioTTS(text, langPrefix, rate, onEndCallback) {
+      try {
+        const shortText = text.slice(0, 180);
+        const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=${langPrefix}&client=tw-ob&q=${encodeURIComponent(shortText)}`;
+        if (ttsFallbackAudio) {
+          ttsFallbackAudio.pause();
+        }
+        ttsFallbackAudio = new Audio(url);
+        ttsFallbackAudio.referrerPolicy = 'no-referrer';
+        ttsFallbackAudio.playbackRate = Math.min(1.25, Math.max(0.7, rate));
+        ttsFallbackAudio.onended = () => {
+          if (typeof onEndCallback === 'function') onEndCallback();
+        };
+        ttsFallbackAudio.onerror = () => {
+          updateAudioHint('⚠️ Suara diblokir browser/WebView ini. Coba buka di Chrome/Safari langsung atau tekan "🔊 Tes Suara" lagi.');
+          if (typeof onEndCallback === 'function') onEndCallback();
+        };
+        const playPromise = ttsFallbackAudio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => {
+            updateAudioHint('⚠️ Ketuk "🔊 Tes Suara" dulu untuk mengaktifkan audio di HP/browser ini.');
+            if (typeof onEndCallback === 'function') onEndCallback();
+          });
+        }
+        return true;
+      } catch (e) {
+        if (typeof onEndCallback === 'function') onEndCallback();
+        return false;
+      }
+    }
+
+    function updateAudioHint(msg) {
+      const el = document.getElementById('audioEngineHint');
+      if (el) el.textContent = msg;
+    }
+
     function toggleSound() {
+      unlockAudioOnce();
       state.soundOn = !state.soundOn;
       saveProgress();
       document.getElementById('soundToggleBtn').textContent = state.soundOn ? '🔊' : '🔇';
-      showToast(state.soundOn ? 'Efek suara aktif! 🔊' : 'Efek suara dimatikan 🔇');
+      if (!state.soundOn) stopTTS();
+      showToast(state.soundOn ? 'Suara & audio aktif! 🔊' : 'Suara & audio dimatikan 🔇');
     }
 
-    function speakText(text, rate = 0.95) {
-      if (!('speechSynthesis' in window)) return;
-      try {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = state.lang === 'en' ? 'en-US' : 'it-IT';
-        utter.rate = rate;
-        utter.pitch = 1.05;
-        window.speechSynthesis.speak(utter);
-      } catch (e) {}
+    function speakText(text, rate = 0.95, onEndCallback = null, forceSpeak = false) {
+      const cleanText = String(text || '').replace(/[\u{1F300}-\u{1FAFF}]/gu, '').trim();
+      if (!cleanText) {
+        if (typeof onEndCallback === 'function') onEndCallback();
+        return;
+      }
+      if (!forceSpeak && (!state.soundOn || state.silentMode)) {
+        if (typeof onEndCallback === 'function') onEndCallback();
+        return;
+      }
+
+      unlockAudioOnce();
+      stopTTS();
+
+      const targetLang = state.lang === 'en' ? 'en-US' : 'it-IT';
+      const langPrefix = state.lang === 'en' ? 'en' : 'it';
+
+      if (!('speechSynthesis' in window)) {
+        updateAudioHint('🌐 Pakai audio cadangan karena browser ini tidak punya Web Speech TTS.');
+        playFallbackAudioTTS(cleanText, langPrefix, rate, onEndCallback);
+        return;
+      }
+
+      // Chrome/Android/iOS quirk: small delay after cancel() prevents utterance from being dropped silently
+      ttsSpeakTimer = setTimeout(() => {
+        try {
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
+          const utter = new SpeechSynthesisUtterance(cleanText);
+          utter.lang = targetLang;
+          utter.rate = rate;
+          utter.pitch = 1.03;
+          utter.volume = 1.0;
+
+          const voice = pickBestVoice(targetLang);
+          if (voice) {
+            utter.voice = voice;
+          }
+
+          let finished = false;
+          const done = () => {
+            if (finished) return;
+            finished = true;
+            if (typeof onEndCallback === 'function') onEndCallback();
+          };
+
+          utter.onend = done;
+          utter.onerror = () => {
+            // Fallback to online audio if native TTS fails
+            if (!finished) {
+              finished = true;
+              playFallbackAudioTTS(cleanText, langPrefix, rate, onEndCallback);
+            }
+          };
+
+          window.speechSynthesis.speak(utter);
+
+          // Safety watchdog: if WebView silently swallows speechSynthesis without firing onend/onerror
+          const estMs = Math.min(12000, Math.max(3500, cleanText.length * 110));
+          setTimeout(() => {
+            if (!finished && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) {
+              playFallbackAudioTTS(cleanText, langPrefix, rate, onEndCallback);
+            }
+          }, 900);
+          setTimeout(done, estMs + 2000);
+        } catch (e) {
+          playFallbackAudioTTS(cleanText, langPrefix, rate, onEndCallback);
+        }
+      }, 65);
+    }
+
+    function testAudioPlayback() {
+      unlockAudioOnce();
+      if (!state.soundOn) {
+        state.soundOn = true;
+        saveProgress();
+        const btn = document.getElementById('soundToggleBtn');
+        if (btn) btn.textContent = '🔊';
+      }
+      playSFX('pop');
+      const sample = state.lang === 'en'
+        ? 'Hi! LingoPop audio is working. Let us practice speaking together!'
+        : 'Ciao! L’audio di LingoPop funziona! Parliamo insieme!';
+      const targetLang = state.lang === 'en' ? 'en-US' : 'it-IT';
+      const voice = pickBestVoice(targetLang);
+      updateAudioHint(voice
+        ? `🔊 Audio aktif (${voice.name} • ${voice.lang})`
+        : `🔊 Menguji audio (${targetLang}) — memakai fallback bila suara perangkat belum tersedia.`);
+      setVoiceStatus('speaking', 'Lumi tes suara...');
+      speakText(sample, typeof speakingState !== 'undefined' ? speakingState.rate : 0.95, () => {
+        setVoiceStatus('idle', 'Siap ngobrol!');
+      }, true);
     }
 
     // -------------------------------------------------------------------------
@@ -5060,6 +5299,8 @@
     }
 
     function startLessonSpeechRecognition() {
+      unlockAudioOnce();
+      stopTTS();
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRec) {
         showToast('Browser tidak mendukung mikrofon. Gunakan "Lagi nggak bisa ngomong sekarang 🤐"!');
@@ -5080,10 +5321,19 @@
           renderLessonStep();
         }
       };
-      rec.onerror = () => {
-        if (statusEl) statusEl.textContent = 'Suara belum tertangkap, coba lagi atau pakai mode 🤐.';
+      rec.onerror = (ev) => {
+        if (!statusEl) return;
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          statusEl.textContent = 'Izin mikrofon ditolak. Aktifkan izin mic di browser atau pakai mode 🤐.';
+        } else {
+          statusEl.textContent = 'Suara belum tertangkap, coba lagi atau pakai mode 🤐.';
+        }
       };
-      rec.start();
+      try {
+        rec.start();
+      } catch (e) {
+        if (statusEl) statusEl.textContent = 'Mikrofon sedang dipakai atau diblokir. Pakai mode 🤐 ya.';
+      }
     }
 
     function advanceLessonStep(addPoint) {
@@ -5203,22 +5453,226 @@
       }
     };
 
-    function resetAIChat() {
+    const speakingState = {
+      twoWay: false,
+      listening: false,
+      speaking: false,
+      rate: 0.95,
+      recognition: null,
+      turnIndex: 0
+    };
+
+    function setVoiceStatus(mode, label) {
+      speakingState.listening = mode === 'listening';
+      speakingState.speaking = mode === 'speaking';
+
+      const pill = document.getElementById('voiceStatusPill');
+      const dot = document.getElementById('voiceStatusDot');
+      const txt = document.getElementById('voiceStatusText');
+      const micBtn = document.getElementById('chatMicBtn');
+      const twoWayBtn = document.getElementById('twoWayToggleBtn');
+      const twoWayLabel = document.getElementById('twoWayLabel');
+      const twoWayIcon = document.getElementById('twoWayIcon');
+      const liveBox = document.getElementById('liveTranscriptBox');
+
+      if (txt) txt.textContent = label || 'Siap ngobrol!';
+      if (dot && pill) {
+        if (mode === 'listening') {
+          dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping';
+          pill.className = 'text-xs font-extrabold px-3 py-1.5 rounded-full bg-rose-50 border-2 border-rose-300 text-rose-700 flex items-center gap-1.5';
+        } else if (mode === 'speaking') {
+          dot.className = 'w-2.5 h-2.5 rounded-full bg-purple-500 animate-pulse';
+          pill.className = 'text-xs font-extrabold px-3 py-1.5 rounded-full bg-purple-50 border-2 border-purple-300 text-purple-700 flex items-center gap-1.5';
+        } else {
+          dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+          pill.className = 'text-xs font-extrabold px-3 py-1.5 rounded-full bg-white border-2 border-slate-200 text-slate-600 flex items-center gap-1.5';
+        }
+      }
+
+      if (micBtn) {
+        micBtn.className = mode === 'listening'
+          ? 'btn-3d btn-coral mic-listening p-3 rounded-xl text-base shrink-0'
+          : 'btn-3d btn-amber p-3 rounded-xl text-base shrink-0';
+        micBtn.textContent = mode === 'listening' ? '⏹️' : '🎙️';
+      }
+
+      if (twoWayBtn && twoWayLabel && twoWayIcon) {
+        if (speakingState.twoWay) {
+          twoWayBtn.className = `btn-3d ${mode === 'speaking' ? 'btn-purple lumi-speaking' : 'btn-coral'} px-3.5 py-2 rounded-xl font-display font-bold text-xs sm:text-sm flex items-center gap-1.5`;
+          twoWayIcon.textContent = '⏹️';
+          twoWayLabel.textContent = 'Stop Mode 2 Arah';
+        } else {
+          twoWayBtn.className = 'btn-3d btn-purple px-3.5 py-2 rounded-xl font-display font-bold text-xs sm:text-sm flex items-center gap-1.5';
+          twoWayIcon.textContent = '🎙️';
+          twoWayLabel.textContent = 'Mulai Speaking 2 Arah';
+        }
+      }
+
+      if (liveBox) {
+        liveBox.classList.toggle('hidden', mode !== 'listening');
+      }
+    }
+
+    function stopAllVoice() {
+      speakingState.twoWay = false;
+      stopTTS();
+      if (speakingState.recognition) {
+        try { speakingState.recognition.onend = null; speakingState.recognition.stop(); } catch (e) {}
+        speakingState.recognition = null;
+      }
+      setVoiceStatus('idle', 'Siap ngobrol!');
+    }
+
+    function toggleChatSpeechRate() {
+      speakingState.rate = speakingState.rate >= 0.9 ? 0.72 : 0.95;
+      const btn = document.getElementById('chatSpeedBtn');
+      if (btn) btn.textContent = speakingState.rate >= 0.9 ? '🐢 1.0x' : '🐢 0.75x';
+      playSFX('pop');
+      showToast(speakingState.rate >= 0.9 ? 'Kecepatan suara: Normal (1.0x)' : 'Kecepatan suara: Pelan (0.75x)');
+    }
+
+    function lumiSpeakAndContinue(textToSpeak) {
+      if (!state.soundOn || state.silentMode) {
+        setVoiceStatus('idle', 'Siap ngobrol! (mode senyap)');
+        return;
+      }
+      setVoiceStatus('speaking', 'Lumi lagi bicara...');
+      speakText(textToSpeak, speakingState.rate, () => {
+        if (speakingState.twoWay && state.activeTab === 'chat') {
+          setVoiceStatus('idle', 'Giliran kamu...');
+          setTimeout(() => {
+            if (speakingState.twoWay && state.activeTab === 'chat' && !speakingState.listening) {
+              startChatVoiceRecognition(true);
+            }
+          }, 300);
+        } else {
+          setVoiceStatus('idle', 'Siap ngobrol!');
+        }
+      });
+    }
+
+    function toggleTwoWayMode() {
+      unlockAudioOnce();
+      if (speakingState.twoWay) {
+        stopAllVoice();
+        showToast('Mode Speaking 2 Arah dihentikan.');
+        return;
+      }
+
+      if (!state.soundOn) {
+        state.soundOn = true;
+        saveProgress();
+        const sBtn = document.getElementById('soundToggleBtn');
+        if (sBtn) sBtn.textContent = '🔊';
+      }
+      if (state.silentMode) {
+        state.silentMode = false;
+        saveProgress();
+        updateSilentModeUI();
+      }
+
+      speakingState.twoWay = true;
+      playSFX('pop');
+      triggerHaptic('light');
+
+      const lastAI = [...state.chatHistory].reverse().find(m => m.sender === 'ai');
+      if (lastAI) {
+        lumiSpeakAndContinue(`${lastAI.reactionForeign} ${lastAI.questionForeign}`);
+      } else {
+        resetAIChat(true);
+      }
+    }
+
+    function generateLumiReply(text, scenario, lang) {
+      const isEN = lang === 'en';
+      const lower = text.toLowerCase();
+      const pool = AI_5W1H_FOLLOWUPS[lang][scenario] || AI_5W1H_FOLLOWUPS[lang].free;
+      const nextQ = pool[speakingState.turnIndex % pool.length];
+      speakingState.turnIndex += 1;
+
+      let reactionForeign = isEN
+        ? 'Awesome! Your sentence sounds super natural and clear!'
+        : 'Bravissimo! La tua frase è molto naturale e chiara!';
+      let reactionId = 'Keren sekali! Kalimatmu terdengar sangat alami dan jelas!';
+      let tip = '';
+
+      if (!isEN && lower.includes('sono fame')) {
+        reactionForeign = 'Capito! Hai fame! Ricorda, in italiano diciamo "ho fame", non "sono fame".';
+        reactionId = 'Paham! Kamu lapar ya! Ingat, di Italia pakainya "ho fame", bukan "sono fame".';
+        tip = 'Tip grammar: di Italia lapar = ho fame (punya rasa lapar).';
+      } else if (!isEN && lower.includes('sono sete')) {
+        reactionForeign = 'Oh, hai sete! Diciamo "ho sete" con il verbo avere.';
+        reactionId = 'Oh, kamu haus! Kita bilang "ho sete" pakai kata kerja avere.';
+        tip = 'Tip grammar: haus = ho sete.';
+      } else if (isEN && lower.includes('i have hungry')) {
+        reactionForeign = 'Got it! You are hungry! In English we say "I am hungry".';
+        reactionId = 'Sip! Kamu lapar ya! Dalam Bahasa Inggris pakainya "I am hungry".';
+        tip = 'Grammar tip: pakai To Be → I am hungry.';
+      } else if (['how are you', 'how r u', 'come stai', 'come sta', 'kabar', 'apa kabar'].some(k => lower.includes(k))) {
+        reactionForeign = isEN
+          ? 'I am doing fantastic today, thank you for asking! How about you?'
+          : 'Io sto benissimo oggi, grazie per averlo chiesto! E tu come stai?';
+        reactionId = 'Aku kabarnya luar biasa baik hari ini, terima kasih sudah bertanya! Kalau kamu gimana?';
+      } else if (['ciao', 'hello', 'hi ', 'hey', 'buongiorno', 'good morning', 'good afternoon'].some(k => lower.includes(k) || lower === k.trim())) {
+        reactionForeign = isEN
+          ? 'Hello friend! So happy to hear your voice today!'
+          : 'Ciao amico mio! Che bello sentire la tua voce oggi!';
+        reactionId = 'Halo teman! Senang banget dengar suaramu hari ini!';
+      } else if (['bene', 'good', 'great', 'fine', 'happy', 'felice', 'fantastico'].some(k => lower.includes(k))) {
+        reactionForeign = isEN
+          ? 'Yay, I am so glad to hear that! Let us keep practicing!'
+          : 'Evviva, sono molto felice di sentirlo! Continuiamo a parlare!';
+        reactionId = 'Yeay, senang dengarnya! Yuk lanjut ngobrol!';
+      } else if (['stanco', 'tired', 'sleepy', 'sonno', 'sad', 'triste'].some(k => lower.includes(k))) {
+        reactionForeign = isEN
+          ? 'Oh no, take a little rest soon! We can keep this practice super light.'
+          : 'Oh no, riposati presto! Facciamo solo un po’ di pratica leggera.';
+        reactionId = 'Wah, jangan lupa istirahat ya! Kita latihan santai aja.';
+      } else if (['blu', 'blue', 'giallo', 'yellow', 'rosso', 'red', 'viola', 'purple', 'arancione', 'orange', 'rosa', 'pink', 'verde', 'green'].some(k => lower.includes(k))) {
+        reactionForeign = isEN
+          ? 'Ooh, lovely color choice! That matches your vibe!'
+          : 'Che bel colore! Mi piace tantissimo la tua scelta!';
+        reactionId = 'Wah, warna pilihanmu cakep banget! Aku suka!';
+      } else if (['cinque', 'five', '5'].some(k => lower.includes(k))) {
+        reactionForeign = isEN
+          ? 'Spot on! Two plus three equals five!'
+          : 'Perfetto! Due più tre fa cinque!';
+        reactionId = 'Tepat banget! Dua tambah tiga sama dengan lima!';
+      } else if (['pizza', 'caffè', 'coffee', 'cornetto', 'acqua', 'water', 'latte', 'fame', 'hungry'].some(k => lower.includes(k))) {
+        reactionForeign = isEN
+          ? 'Yum, that sounds delicious! Good polite ordering!'
+          : 'Che buono! Sembra delizioso! Ottima scelta!';
+        reactionId = 'Mmm, kedengarannya enak banget! Pilihan yang mantap!';
+      } else if (['perché', 'because'].some(k => lower.includes(k))) {
+        reactionForeign = isEN
+          ? 'Great reason! Nice use of "because"!'
+          : 'Ottimo motivo! Hai usato "perché" benissimo!';
+        reactionId = 'Alasan yang bagus banget! Pemakaian kata "karena"-nya pas!';
+      } else if (['report', 'rapporto', 'deadline', 'scadenza', 'shortly'].some(k => lower.includes(k))) {
+        reactionForeign = isEN
+          ? 'Very professional! Your office English sounds sharp!'
+          : 'Molto professionale! Il tuo italiano da ufficio è ottimo!';
+        reactionId = 'Profesional banget! Gaya bahasamu sudah pas buat situasi kantor!';
+      }
+
+      return { reactionForeign, reactionId, nextQ, tip };
+    }
+
+    function resetAIChat(autoSpeak = false) {
       const isEN = state.lang === 'en';
       const scenario = document.getElementById('aiScenarioSelect').value;
       const pool = AI_5W1H_FOLLOWUPS[state.lang][scenario] || AI_5W1H_FOLLOWUPS[state.lang].free;
       const q = pool[0];
+      speakingState.turnIndex = 1;
 
       document.getElementById('aiLangSubtitle').textContent = isEN
-        ? 'Mode: Bahasa Inggris 🇬🇧 • Klik kata apapun dari Lumi untuk bedah V1–V3 & Tenses!'
-        : 'Mode: Bahasa Italia 🇮🇹 • Klik kata apapun dari Lumi untuk bedah Gender & Tenses!';
+        ? 'Mode: Bahasa Inggris 🇬🇧 • Speaking 2 arah + bedah V1–V3 & Tenses!'
+        : 'Mode: Bahasa Italia 🇮🇹 • Speaking 2 arah + bedah Gender & Tenses!';
 
       const openerForeign = isEN
         ? `Hello! I am Lumi! Welcome to our ${scenario.toUpperCase()} chat!`
         : `Ciao! Io sono Lumi! Benvenuto nella nostra chat!`;
-      const openerId = isEN
-        ? 'Halo! Aku Lumi! Selamat datang di obrolan kita!'
-        : 'Halo! Aku Lumi! Selamat datang di obrolan kita!';
+      const openerId = 'Halo! Aku Lumi! Selamat datang di obrolan kita!';
 
       state.chatHistory = [{
         sender: 'ai',
@@ -5230,6 +5684,11 @@
       }];
       state.dynamicSuggestions = q.chips;
       renderChatMessages();
+      if (autoSpeak) {
+        lumiSpeakAndContinue(`${openerForeign} ${q.foreign}`);
+      } else {
+        setVoiceStatus('idle', 'Siap ngobrol!');
+      }
     }
 
     function renderChatMessages() {
@@ -5242,19 +5701,20 @@
           return `
             <div class="flex justify-end">
               <div class="bg-sky-500 text-white px-4 py-3 rounded-3xl rounded-tr-sm max-w-[82%] shadow-sm">
-                <p class="font-bold text-sm">${msg.text}</p>
+                <p class="font-bold text-sm">${msg.viaVoice ? '🎙️ ' : ''}${msg.text}</p>
               </div>
             </div>
           `;
         }
 
-        const fullSpeak = `${msg.reactionForeign} ${msg.questionForeign}`.replace(/'/g, "\\'");
+        const fullSpeak = `${msg.reactionForeign} ${msg.questionForeign}`.replace(/'/g, "\'");
         return `
           <div class="flex items-start gap-2.5">
             <div class="w-9 h-9 rounded-2xl bg-purple-100 border border-purple-300 flex items-center justify-center text-lg shrink-0">🦉</div>
             <div class="bg-white border-2 border-slate-200 px-4 py-3 rounded-3xl rounded-tl-sm max-w-[88%] shadow-sm space-y-2">
               <div class="text-sm sm:text-base leading-relaxed">${makeWordsClickable(msg.reactionForeign)}</div>
               <p class="text-xs text-slate-500 italic">"${msg.reactionId}"</p>
+              ${msg.tip ? `<p class="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">💡 ${msg.tip}</p>` : ''}
 
               <div class="bg-purple-50 border-2 border-purple-200 rounded-2xl p-3 space-y-1.5">
                 <span class="inline-block text-[10px] font-extrabold uppercase tracking-wider bg-purple-600 text-white px-2.5 py-0.5 rounded-full">
@@ -5264,7 +5724,7 @@
                 <p class="text-xs font-semibold text-purple-900">"${msg.questionId}"</p>
               </div>
 
-              <button type="button" onclick="speakText('${fullSpeak}')" class="text-xs font-extrabold text-sky-600 hover:text-sky-800 bg-sky-50 px-2.5 py-1 rounded-lg">
+              <button type="button" onclick="lumiSpeakAndContinue('${fullSpeak}')" class="text-xs font-extrabold text-sky-600 hover:text-sky-800 bg-sky-50 px-2.5 py-1 rounded-lg">
                 🔊 Dengarkan Lumi
               </button>
             </div>
@@ -5275,7 +5735,7 @@
       box.scrollTop = box.scrollHeight;
 
       sugBox.innerHTML = (state.dynamicSuggestions || []).map(chip => `
-        <button type="button" onclick="sendQuickReply('${chip.replace(/'/g, "\\'")}')" class="btn-3d btn-white px-3 py-1.5 rounded-xl font-bold text-xs text-slate-700 hover:border-purple-400">
+        <button type="button" onclick="sendQuickReply('${chip.replace(/'/g, "\'")}')" class="btn-3d btn-white px-3 py-1.5 rounded-xl font-bold text-xs text-slate-700 hover:border-purple-400">
           💬 ${chip}
         </button>
       `).join('');
@@ -5283,45 +5743,31 @@
 
     function sendQuickReply(text) {
       document.getElementById('chatInputField').value = text;
-      handleChatSubmit(new Event('submit'));
+      handleChatSubmit(new Event('submit'), false);
     }
 
-    function handleChatSubmit(e) {
-      e.preventDefault();
+    function handleChatSubmit(e, viaVoice = false) {
+      if (e && e.preventDefault) e.preventDefault();
       const input = document.getElementById('chatInputField');
       const text = input.value.trim();
       if (!text) return;
 
+      unlockAudioOnce();
       playSFX('pop');
       triggerHaptic('light');
       trackMissionProgress('m_chat', 1);
 
-      state.chatHistory.push({ sender: 'user', text });
+      state.chatHistory.push({ sender: 'user', text, viaVoice });
       input.value = '';
 
-      const isEN = state.lang === 'en';
-      const lower = text.toLowerCase();
       const scenario = document.getElementById('aiScenarioSelect').value;
-      const pool = AI_5W1H_FOLLOWUPS[state.lang][scenario] || AI_5W1H_FOLLOWUPS[state.lang].free;
-      const nextQ = pool[Math.floor(Math.random() * pool.length)];
-
-      const askedHowAreYou = ['how are you', 'how r u', 'come stai', 'come sta', 'kabar', 'apa kabar'].some(k => lower.includes(k));
-      let reactionForeign = isEN
-        ? 'Awesome! Your sentence sounds super natural and clear!'
-        : 'Bravissimo! La tua frase è molto naturale e chiara!';
-      let reactionId = 'Keren sekali! Kalimatmu terdengar sangat alami dan jelas!';
-
-      if (askedHowAreYou) {
-        reactionForeign = isEN
-          ? 'I am doing fantastic today, thank you for asking! I hope you are having a wonderful day too!'
-          : 'Io sto benissimo oggi, grazie per averlo chiesto! Spero che anche tu stia passando una splendida giornata!';
-        reactionId = 'Aku kabarnya luar biasa baik hari ini, terima kasih sudah bertanya! Semoga harimu juga menyenangkan ya!';
-      }
+      const { reactionForeign, reactionId, nextQ, tip } = generateLumiReply(text, scenario, state.lang);
 
       state.chatHistory.push({
         sender: 'ai',
         reactionForeign,
         reactionId,
+        tip,
         questionTag: nextQ.tag,
         questionForeign: nextQ.foreign,
         questionId: nextQ.id
@@ -5329,22 +5775,88 @@
       state.dynamicSuggestions = nextQ.chips;
 
       renderChatMessages();
-      speakText(`${reactionForeign} ${nextQ.foreign}`);
+      lumiSpeakAndContinue(`${reactionForeign} ${nextQ.foreign}`);
     }
 
-    function toggleChatVoiceInput() {
+    function startChatVoiceRecognition(autoTriggered = false) {
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRec) {
-        showToast('Browser tidak mendukung mikrofon. Gunakan balasan cepat ya!');
+        speakingState.twoWay = false;
+        setVoiceStatus('idle', 'Mic tidak didukung');
+        showToast('Browser ini tidak mendukung mikrofon. Pakai Ide Balasan Cepat ya!');
         return;
       }
+
+      stopTTS();
+      if (speakingState.recognition) {
+        try { speakingState.recognition.onend = null; speakingState.recognition.stop(); } catch (e) {}
+      }
+
       const rec = new SpeechRec();
+      speakingState.recognition = rec;
       rec.lang = state.lang === 'en' ? 'en-US' : 'it-IT';
+      rec.interimResults = true;
+      rec.continuous = false;
+
+      let finalTranscript = '';
+      const liveText = document.getElementById('liveTranscriptText');
+      if (liveText) liveText.textContent = autoTriggered ? '🎧 Giliran kamu, silakan bicara...' : '🎧 Mendengarkan suaramu...';
+      setVoiceStatus('listening', 'Mendengarkan...');
+
       rec.onresult = (event) => {
-        document.getElementById('chatInputField').value = event.results[0][0].transcript;
-        handleChatSubmit(new Event('submit'));
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const piece = event.results[i][0].transcript;
+          if (event.results[i].isFinal) finalTranscript += piece;
+          else interim += piece;
+        }
+        if (liveText) liveText.textContent = `🗣️ ${finalTranscript || interim || 'Mendengarkan...'}`;
       };
-      rec.start();
+
+      rec.onerror = (ev) => {
+        speakingState.recognition = null;
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          speakingState.twoWay = false;
+          setVoiceStatus('idle', 'Izin mic ditolak');
+          showToast('Izin mikrofon ditolak browser. Aktifkan izin mic atau pakai balasan cepat ya!');
+        } else if (ev.error === 'no-speech') {
+          setVoiceStatus('idle', 'Suara tidak terdengar');
+          if (!autoTriggered) showToast('Suara belum terdengar, coba ketuk mic lagi ya.');
+        } else {
+          setVoiceStatus('idle', 'Coba lagi');
+        }
+      };
+
+      rec.onend = () => {
+        speakingState.recognition = null;
+        const spoken = finalTranscript.trim();
+        if (spoken) {
+          document.getElementById('chatInputField').value = spoken;
+          handleChatSubmit(null, true);
+        } else if (speakingState.twoWay) {
+          setVoiceStatus('idle', 'Ketuk 🎙️ untuk lanjut');
+        } else {
+          setVoiceStatus('idle', 'Siap ngobrol!');
+        }
+      };
+
+      try {
+        rec.start();
+      } catch (e) {
+        speakingState.recognition = null;
+        speakingState.twoWay = false;
+        setVoiceStatus('idle', 'Mic tidak tersedia');
+        showToast('Mikrofon gagal dimulai. Coba pakai balasan cepat ya!');
+      }
+    }
+
+    function toggleChatVoiceInput(autoTriggered = false) {
+      unlockAudioOnce();
+      if (speakingState.listening && speakingState.recognition) {
+        try { speakingState.recognition.stop(); } catch (e) {}
+        return;
+      }
+      startChatVoiceRecognition(autoTriggered);
     }
 
     // -------------------------------------------------------------------------
@@ -5406,6 +5918,7 @@
 
       if (tab === 'story') renderStorybookTab();
       if (tab === 'guide') renderGuideView();
+      if (tab !== 'chat' && typeof stopAllVoice === 'function') stopAllVoice();
       if (tab === 'chat' && state.chatHistory.length === 0) resetAIChat();
       if (tab === 'avatar') renderAvatarAndMissionsView();
 
